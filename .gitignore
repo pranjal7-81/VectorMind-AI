@@ -1,0 +1,19 @@
+# Virtual environment
+MyAI/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Environment variables
+.env
+
+# Testing
+.pytest_cache/
+
+# IDE
+.vscode/
+
+# Private data
+data/*
+!data/.gitkeep
