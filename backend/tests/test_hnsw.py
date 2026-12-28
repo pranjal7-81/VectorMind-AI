@@ -1,0 +1,180 @@
+
+import numpy as np
+import pytest
+
+from backend.app.vector_engine.hnsw import HNSWIndex
+
+
+# 1. Random level tests
+
+def test_random_level_is_non_negative():
+    index = HNSWIndex()
+
+    for _ in range(100):
+        assert index._random_level() >= 0
+
+
+def test_random_level_returns_integer():
+    index = HNSWIndex()
+
+    assert isinstance(index._random_level(), int)
+
+
+# 2. Node insertion tests
+
+def test_add_first_node():
+    index = HNSWIndex()
+    index.add("A", [1, 0])
+
+    assert "A" in index.nodes
+    assert index.entry_point == "A"
+    assert index.dimension == 2
+
+
+def test_node_has_correct_level_connections():
+    index = HNSWIndex()
+    index._random_level = lambda: 2
+
+    index.add("A", [1, 0])
+
+    node = index.nodes["A"]
+
+    assert node.level == 2
+    assert node.neighbors == {0: [], 1: [], 2: []}
+
+
+def test_duplicate_id():
+    index = HNSWIndex()
+    index.add("A", [1, 0])
+
+    with pytest.raises(ValueError):
+        index.add("A", [0, 1])
+
+
+def test_dimension_mismatch():
+    index = HNSWIndex()
+    index.add("A", [1, 0])
+
+    with pytest.raises(ValueError):
+        index.add("B", [1, 2, 3])
+
+
+def test_zero_vector():
+    index = HNSWIndex()
+
+    with pytest.raises(ValueError):
+        index.add("A", [0, 0])
+
+
+# 3. Distance tests
+
+def test_distance_identical_vectors():
+    index = HNSWIndex()
+
+    a = np.array([1.0, 0.0])
+    b = np.array([1.0, 0.0])
+
+    assert index._distance(a, b) == pytest.approx(0.0)
+
+
+def test_distance_orthogonal_vectors():
+    index = HNSWIndex()
+
+    a = np.array([1.0, 0.0])
+    b = np.array([0.0, 1.0])
+
+    assert index._distance(a, b) == pytest.approx(1.0)
+
+
+def test_distance_opposite_vectors():
+    index = HNSWIndex()
+
+    a = np.array([1.0, 0.0])
+    b = np.array([-1.0, 0.0])
+
+    assert index._distance(a, b) == pytest.approx(2.0)
+
+
+def test_search_layer_finds_nearest_nodes():
+
+    index = HNSWIndex()
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    # Manually create graph connections
+    index.nodes["A"].neighbors[0] = ["B", "C"]
+    index.nodes["B"].neighbors[0] = ["A"]
+    index.nodes["C"].neighbors[0] = ["A"]
+
+    query = np.array([1.0, 0.0])
+
+    results = index._search_layer(
+        query,
+        ["A"],
+        ef=3,
+        layer=0
+    )
+
+    result_ids = [node_id for distance, node_id in results]
+
+    assert result_ids[0] == "A"
+    assert len(results) == 3
+
+
+def test_search_layer_handles_invalid_entry_point():
+
+    index = HNSWIndex()
+
+    results = index._search_layer(
+        np.array([1.0, 0.0]),
+        ["UNKNOWN"],
+        ef=3,
+        layer=0
+    )
+
+    assert results == []
+    
+
+def test_select_neighbors():
+
+    index = HNSWIndex()
+
+    candidates = [
+        (0.40, "D"),
+        (0.10, "A"),
+        (0.25, "C"),
+        (0.15, "B"),
+        (0.60, "E")
+    ]
+
+    selected = index._select_neighbors(candidates, M=3)
+
+    assert selected == ["A", "B", "C"]
+
+
+def test_greedy_search_moves_to_closer_neighbor():
+
+    index = HNSWIndex()
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    index.nodes["A"].neighbors[0] = ["B", "C"]
+    index.nodes["B"].neighbors[0] = ["A"]
+    index.nodes["C"].neighbors[0] = ["A"]
+
+    query = np.array([0.9, 0.1])
+
+    distance, node_id = index._greedy_search(
+        query,
+        "A",
+        0
+    )
+
+    assert node_id == "B"
+    
+
+
