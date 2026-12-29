@@ -50,6 +50,10 @@ class HNSWIndex:
         return int(-np.log(random_value) * ml)
 
     # Insert a new vector
+    
+    # Insert a vector and connect it to nearby nodes
+    
+    # Insert a vector and connect it to nearby nodes
     def add(self, vector_id, vector):
 
         vector = validate_vector(vector)
@@ -70,6 +74,7 @@ class HNSWIndex:
 
         self.dimension = len(vector)
 
+        # Normalize vector for cosine distance
         vector = vector / norm
 
         level = self._random_level()
@@ -83,11 +88,98 @@ class HNSWIndex:
             }
         )
 
-        self.nodes[vector_id] = node
-
+        # First node becomes the entry point
         if self.entry_point is None:
+
+            self.nodes[vector_id] = node
             self.entry_point = vector_id
             self.max_level = level
+
+            return
+
+        current_entry = self.entry_point
+        old_max_level = self.max_level
+
+        self.nodes[vector_id] = node
+
+        # Greedy descent through upper layers
+        for layer in range(old_max_level, level, -1):
+
+            _, current_entry = self._greedy_search(
+                vector,
+                current_entry,
+                layer
+            )
+
+        # Maintain entry points as a list of IDs
+        entry_points = [current_entry]
+
+        # Connect the new node to existing nodes
+        for layer in range(min(level, old_max_level), -1, -1):
+
+            candidates = self._search_layer(
+                vector,
+                entry_points,
+                self.ef_construction,
+                layer
+            )
+
+            # Select closest M neighbours
+            selected = self._select_neighbors(
+                candidates,
+                self.M
+            )
+
+            # Connect new node to selected neighbours
+            node.neighbors[layer] = selected
+
+            # Create reverse connections
+            for neighbor_id in selected:
+
+                neighbor = self.nodes[neighbor_id]
+
+                if vector_id not in neighbor.neighbors[layer]:
+                    neighbor.neighbors[layer].append(vector_id)
+
+                # Prune if neighbour count exceeds M
+                if len(neighbor.neighbors[layer]) > self.M:
+
+                    neighbor_candidates = []
+
+                    for candidate_id in neighbor.neighbors[layer]:
+
+                        candidate = self.nodes[candidate_id]
+
+                        distance = self._distance(
+                            neighbor.vector,
+                            candidate.vector
+                        )
+
+                        neighbor_candidates.append(
+                            (distance, candidate_id)
+                        )
+
+                    neighbor.neighbors[layer] = self._select_neighbors(
+                        neighbor_candidates,
+                        self.M
+                    )
+
+            # Keep candidate IDs as a flat list
+            if candidates:
+                entry_points = [
+                    candidate_id
+                    for _, candidate_id in candidates
+                ]
+            else:
+                entry_points = [current_entry]
+
+        # Update entry point if new node has a higher level
+        if level > old_max_level:
+
+            self.entry_point = vector_id
+            self.max_level = level
+
+
 
     # Calculate cosine distance
     def _distance(self, vector_a, vector_b):
@@ -235,3 +327,62 @@ class HNSWIndex:
             current_distance = best_distance
 
         return current_distance, current_id
+
+
+    # Search for the top-k most similar vectors
+    def search(self, query, top_k=3):
+
+        query = validate_vector(query)
+
+        if len(query) == 0:
+            raise ValueError("Query vector cannot be empty")
+
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+
+        if not self.nodes:
+            return []
+
+        if len(query) != self.dimension:
+            raise ValueError("Query dimensions must match stored vectors")
+
+        norm = np.linalg.norm(query)
+
+        if norm == 0:
+            raise ValueError("Zero query vectors are not allowed")
+
+        # Normalize query for cosine similarity
+        query = query / norm
+
+        # Start from the current entry point
+        current_entry = self.entry_point
+
+        # Greedily navigate through upper layers
+        for layer in range(self.max_level, 0, -1):
+
+            _, current_entry = self._greedy_search(
+                query,
+                current_entry,
+                layer
+            )
+
+        # Perform broader search at layer 0
+        candidates = self._search_layer(
+            query,
+            [current_entry],
+            max(self.ef_search, top_k),
+            0
+        )
+
+        # Convert cosine distance into similarity
+        results = []
+
+        for distance, vector_id in candidates:
+
+            similarity = 1 - distance
+
+            results.append(
+                (vector_id, similarity)
+            )
+
+        return results[:top_k]

@@ -176,5 +176,107 @@ def test_greedy_search_moves_to_closer_neighbor():
 
     assert node_id == "B"
     
+    
+
+def test_add_creates_bidirectional_connections():
+
+    index = HNSWIndex(M=2, ef_construction=10)
+
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+
+    assert "B" in index.nodes["A"].neighbors[0]
+    assert "A" in index.nodes["B"].neighbors[0]
+
+
+def test_add_connects_multiple_nodes():
+
+    index = HNSWIndex(M=2, ef_construction=10)
+
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    assert len(index.nodes) == 3
+
+    for node in index.nodes.values():
+        assert len(node.neighbors[0]) > 0
+
+
+def test_add_respects_neighbor_limit():
+
+    index = HNSWIndex(M=2, ef_construction=10)
+
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+    index.add("D", [-1, 0])
+
+    for node in index.nodes.values():
+        assert len(node.neighbors[0]) <= index.M
+
+
+
+def test_search_returns_nearest_vector():
+
+    index = HNSWIndex(M=2, ef_construction=10, ef_search=10)
+
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    results = index.search([1, 0], top_k=2)
+
+    assert results[0][0] == "A"
+    assert results[0][1] == 1.0
+    assert len(results) == 2
+
+
+def test_search_returns_empty_for_empty_index():
+
+    index = HNSWIndex()
+
+    results = index.search([1, 0])
+
+    assert results == []
+
+
+def test_search_rejects_zero_query():
+
+    index = HNSWIndex()
+
+    index.add("A", [1, 0])
+
+    with pytest.raises(ValueError):
+        index.search([0, 0])
+
+
+def test_search_rejects_wrong_dimensions():
+
+    index = HNSWIndex()
+
+    index.add("A", [1, 0])
+
+    with pytest.raises(ValueError):
+        index.search([1, 0, 0])
+
+
+def test_search_rejects_invalid_top_k():
+
+    index = HNSWIndex()
+
+    index.add("A", [1, 0])
+
+    with pytest.raises(ValueError):
+        index.search([1, 0], top_k=0)
+
 
 
