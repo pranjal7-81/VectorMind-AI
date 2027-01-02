@@ -277,6 +277,109 @@ def test_search_rejects_invalid_top_k():
 
     with pytest.raises(ValueError):
         index.search([1, 0], top_k=0)
+        
+
+def test_save_and_load_hnsw(tmp_path):
+    file_path = tmp_path / "hnsw.json"
+
+    index = HNSWIndex(
+        M=2,
+        ef_construction=10,
+        ef_search=10
+    )
+
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    index.save(file_path)
+
+    loaded_index = HNSWIndex.load(file_path)
+
+    assert loaded_index.M == index.M
+    assert loaded_index.entry_point == index.entry_point
+    assert loaded_index.max_level == index.max_level
+    assert set(loaded_index.nodes) == set(index.nodes)
+
+    results = loaded_index.search([1, 0], top_k=2)
+
+    assert results[0][0] == "A"
+
+
+def test_hnsw_load_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        HNSWIndex.load(tmp_path / "missing.json")
+
+
+def test_hnsw_load_invalid_json(tmp_path):
+    file_path = tmp_path / "invalid.json"
+    file_path.write_text("{invalid json", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        HNSWIndex.load(file_path)
+
+
+def test_hnsw_load_preserves_graph_connections(tmp_path):
+    file_path = tmp_path / "hnsw.json"
+
+    index = HNSWIndex(M=2, ef_construction=10)
+    index._random_level = lambda: 0
+
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    index.save(file_path)
+
+    loaded_index = HNSWIndex.load(file_path)
+
+    for vector_id in index.nodes:
+        assert (
+            loaded_index.nodes[vector_id].neighbors
+            == index.nodes[vector_id].neighbors
+        )
+        
+
+def test_hnsw_search_results_survive_restart(tmp_path):
+    file_path = tmp_path / "hnsw.json"
+
+    original = HNSWIndex(
+        M=2,
+        ef_construction=10,
+        ef_search=10
+    )
+
+    original._random_level = lambda: 0
+
+    original.add("A", [1, 0])
+    original.add("B", [0.9, 0.1])
+    original.add("C", [0, 1])
+    original.add("D", [-1, 0])
+
+    # Search before saving
+    original_results = original.search([1, 0], top_k=3)
+
+    # Save the index
+    original.save(file_path)
+
+    # Simulate restart by loading a new object
+    restored = HNSWIndex.load(file_path)
+
+    # Search after loading
+    restored_results = restored.search([1, 0], top_k=3)
+
+    assert len(original_results) == len(restored_results)
+
+    for original_item, restored_item in zip(
+        original_results,
+        restored_results
+    ):
+        assert original_item[0] == restored_item[0]
+        assert original_item[1] == pytest.approx(restored_item[1])
+
+
 
 
 

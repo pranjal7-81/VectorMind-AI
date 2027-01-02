@@ -47,3 +47,28 @@ class BruteForceIndex:
         scores.sort(key=lambda item: item[1], reverse=True)
 
         return scores[:top_k]
+    
+    
+    def save(self, file_path):
+        from backend.app.vector_engine.storage import VectorStorage
+
+        return VectorStorage.save_vectors(
+            file_path,
+            self.ids,
+            self.vectors
+        )
+        
+    
+    @classmethod
+    def load(cls, file_path):
+        from backend.app.vector_engine.storage import VectorStorage
+
+        ids, vectors = VectorStorage.load_vectors(file_path)
+
+        index = cls()
+
+        for vector_id, vector in zip(ids, vectors):
+            index.add(vector_id, vector)
+
+        return index
+

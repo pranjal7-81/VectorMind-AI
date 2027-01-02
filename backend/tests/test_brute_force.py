@@ -66,3 +66,23 @@ def test_invalid_top_k():
 
     with pytest.raises(ValueError):
         index.search([1, 0], top_k=0)
+        
+
+def test_save_and_load_index(tmp_path):
+    file_path = tmp_path / "brute_force.json"
+
+    index = BruteForceIndex()
+    index.add("A", [1, 0])
+    index.add("B", [0.9, 0.1])
+    index.add("C", [0, 1])
+
+    index.save(file_path)
+
+    loaded_index = BruteForceIndex.load(file_path)
+
+    assert loaded_index.ids == index.ids
+    assert len(loaded_index.vectors) == 3
+
+    results = loaded_index.search([1, 0], top_k=2)
+
+    assert results[0][0] == "A"

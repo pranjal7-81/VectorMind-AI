@@ -1,4 +1,5 @@
-
+import json
+from pathlib import Path
 import numpy as np
 import random
 import heapq
@@ -386,3 +387,224 @@ class HNSWIndex:
             )
 
         return results[:top_k]
+    
+    
+    def save(self, file_path):
+
+        data = {
+            "schema_version": 1,
+            "config": {
+                "M": self.M,
+                "ef_construction": self.ef_construction,
+                "ef_search": self.ef_search
+            },
+            "entry_point": self.entry_point,
+            "max_level": self.max_level,
+            "dimension": self.dimension,
+            "nodes": []
+        }
+
+        for vector_id, node in self.nodes.items():
+
+            if not isinstance(vector_id, str):
+                raise ValueError("HNSW vector IDs must be strings for JSON storage")
+
+            data["nodes"].append({
+                "vector_id": vector_id,
+                "vector": node.vector.tolist(),
+                "level": node.level,
+                "neighbors": {
+                    str(layer): neighbors
+                    for layer, neighbors in node.neighbors.items()
+                }
+            })
+
+        file_path = Path(file_path)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+
+        temp_path = file_path.with_name(file_path.name + ".tmp")
+
+        try:
+            with temp_path.open("w", encoding="utf-8") as file:
+                json.dump(data, file, indent=4)
+
+            temp_path.replace(file_path)
+
+        finally:
+            if temp_path.exists():
+                temp_path.unlink()
+
+        return True
+    
+    
+    
+    @classmethod
+    def load(cls, file_path):
+
+        file_path = Path(file_path)
+
+        if not file_path.exists():
+            raise FileNotFoundError("HNSW storage file not found")
+
+        try:
+            with file_path.open("r", encoding="utf-8") as file:
+                data = json.load(file)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid HNSW JSON file") from exc
+
+        if not isinstance(data, dict):
+            raise ValueError("Invalid HNSW storage format")
+
+        if data.get("schema_version") != 1:
+            raise ValueError("Unsupported HNSW storage version")
+
+        config = data.get("config")
+
+        if not isinstance(config, dict):
+            raise ValueError("Invalid HNSW configuration")
+
+        try:
+            index = cls(
+                M=config["M"],
+                ef_construction=config["ef_construction"],
+                ef_search=config["ef_search"]
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Invalid HNSW configuration") from exc
+
+        nodes_data = data.get("nodes")
+
+        if not isinstance(nodes_data, list):
+            raise ValueError("Invalid HNSW nodes data")
+
+        for item in nodes_data:
+
+            if not isinstance(item, dict):
+                raise ValueError("Invalid HNSW node")
+
+            vector_id = item.get("vector_id")
+            level = item.get("level")
+            neighbors = item.get("neighbors")
+
+            if not isinstance(vector_id, str) or not vector_id:
+                raise ValueError("Invalid HNSW vector ID")
+
+            if vector_id in index.nodes:
+                raise ValueError("Duplicate HNSW vector ID")
+
+            if (
+                not isinstance(level, int)
+                or isinstance(level, bool)
+                or level < 0
+            ):
+                raise ValueError("Invalid HNSW node level")
+
+            vector = validate_vector(item.get("vector", []))
+
+            if len(vector) == 0:
+                raise ValueError("Empty HNSW vector")
+
+            if index.dimension is None:
+                index.dimension = len(vector)
+
+            if len(vector) != index.dimension:
+                raise ValueError("Inconsistent HNSW vector dimensions")
+
+            norm = np.linalg.norm(vector)
+
+            if norm == 0 or not np.isclose(norm, 1.0):
+                raise ValueError("Stored HNSW vectors must be normalized")
+
+            if not isinstance(neighbors, dict):
+                raise ValueError("Invalid HNSW neighbour data")
+
+            expected_layers = {str(i) for i in range(level + 1)}
+
+            if set(neighbors.keys()) != expected_layers:
+                raise ValueError("Invalid HNSW neighbour layers")
+
+            parsed_neighbors = {}
+
+            for layer_key, neighbor_ids in neighbors.items():
+
+                layer = int(layer_key)
+
+                if not isinstance(neighbor_ids, list):
+                    raise ValueError("Invalid neighbour list")
+
+                if len(neighbor_ids) > index.M:
+                    raise ValueError("HNSW neighbour limit exceeded")
+
+                if len(neighbor_ids) != len(set(neighbor_ids)):
+                    raise ValueError("Duplicate neighbour IDs")
+
+                if vector_id in neighbor_ids:
+                    raise ValueError("Node cannot be its own neighbour")
+
+                if not all(isinstance(n, str) for n in neighbor_ids):
+                    raise ValueError("Invalid neighbour ID")
+
+                parsed_neighbors[layer] = neighbor_ids
+
+            index.nodes[vector_id] = HNSWNode(
+                vector_id=vector_id,
+                vector=vector,
+                level=level,
+                neighbors=parsed_neighbors
+            )
+
+        entry_point = data.get("entry_point")
+        max_level = data.get("max_level")
+        dimension = data.get("dimension")
+
+        if not index.nodes:
+
+            if entry_point is not None or max_level != -1:
+                raise ValueError("Invalid empty HNSW index")
+
+            if dimension is not None:
+                raise ValueError("Invalid empty index dimension")
+
+        else:
+
+            if entry_point not in index.nodes:
+                raise ValueError("Invalid HNSW entry point")
+
+            if (
+                not isinstance(max_level, int)
+                or isinstance(max_level, bool)
+                or max_level < 0
+            ):
+                raise ValueError("Invalid HNSW maximum level")
+
+            actual_max_level = max(
+                node.level for node in index.nodes.values()
+            )
+
+            if max_level != actual_max_level:
+                raise ValueError("HNSW maximum level mismatch")
+
+            if index.nodes[entry_point].level != max_level:
+                raise ValueError("Entry point level mismatch")
+
+            if dimension != index.dimension:
+                raise ValueError("HNSW dimension mismatch")
+
+            for node in index.nodes.values():
+                for layer, neighbor_ids in node.neighbors.items():
+
+                    for neighbor_id in neighbor_ids:
+
+                        if neighbor_id not in index.nodes:
+                            raise ValueError("Unknown HNSW neighbour")
+
+                        if index.nodes[neighbor_id].level < layer:
+                            raise ValueError("Invalid HNSW neighbour level")
+
+        index.entry_point = entry_point
+        index.max_level = max_level
+        index.dimension = dimension
+
+        return index
+
+
